@@ -35,7 +35,7 @@ app.add_middleware(
 
 # Configurar Gemini API
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.0-flash-exp")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.7-flash")
 
 gemini_client = None
 if GEMINI_API_KEY:
@@ -112,7 +112,7 @@ async def generate_prompts(
         # Cargar imagen con PIL
         pil_image = Image.open(io.BytesIO(image_bytes))
 
-        # Llamar a Gemini 2.0 Flash
+        # Llamar a Gemini 3.7 Flash
         response = gemini_client.models.generate_content(
             model=GEMINI_MODEL,
             contents=[full_prompt, pil_image],
