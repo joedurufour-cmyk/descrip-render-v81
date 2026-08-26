@@ -55,6 +55,158 @@ class CategoriaEstetica(str, Enum):
 
 
 # ═══════════════════════════════════════════════════════════
+# 1.1 JERARQUÍA FÍSICA — Niveles de definición muscular (A0-A8)
+#     Heredado de ABDOMEN FORGE v1.2 + OMNI-FORGE v1.1
+# ═══════════════════════════════════════════════════════════
+
+class NivelAbdominal(str, Enum):
+    """Matriz de definición abdominal A0-A8."""
+    A0 = "A0"   # Sin definición visible
+    A1 = "A1"   # Línea media suave
+    A2 = "A2"   # Top 2 abdominales visibles
+    A3 = "A3"   # 4-pack visible
+    A4 = "A4"   # 6-pack definido
+    A5 = "A5"   # 8-pack profundo
+    A6 = "A6"   # 10-pack carved
+    A7 = "A7"   # Shredded, vascular
+    A8 = "A8"   # Hypertrophic, striated
+
+
+class PerfilProporcion(str, Enum):
+    """Perfiles corporales para determinar terminología de físico."""
+    ATHLETIC = "athletic"           # Atlético funcional
+    HEROIC = "heroic"               # Proporciones superheroicas
+    AMAZON = "amazon"               # Físico femenino poderoso
+    EXUBERANT_ANIME = "exuberant_anime"  # Hiper-musculoso estilo anime
+
+
+class GeneroFisico(str, Enum):
+    FEMENINO = "femenino"
+    MASCULINO = "masculino"
+    ANDROGINO = "androgino"
+
+
+# Mapeo de niveles A0-A8 a terminología de prompt
+TERMINOLOGIA_ABDOMINAL = {
+    NivelAbdominal.A0: "soft abdomen, no visible definition",
+    NivelAbdominal.A1: "faint ab lines, subtle core definition",
+    NivelAbdominal.A2: "top two abs visible, light definition",
+    NivelAbdominal.A3: "four-pack abs, moderate definition",
+    NivelAbdominal.A4: "sharply defined six-pack abs, deep cuts",
+    NivelAbdominal.A5: "prominent 8-pack, deeply carved abdominal blocks",
+    NivelAbdominal.A6: "perfect 10-pack, extreme abdominal architecture",
+    NivelAbdominal.A7: "shredded core, paper-thin skin, visible vascularity",
+    NivelAbdominal.A8: "hypertrophic abdominal blocks, striated muscle fibers, deep separation",
+}
+
+# Terminología adicional por perfil de proporción
+TERMINOLOGIA_PROPORCION = {
+    PerfilProporcion.ATHLETIC: "lean functional physique, low body fat",
+    PerfilProporcion.HEROIC: "powerful heroic proportions, broad shoulders narrow waist",
+    PerfilProporcion.AMAZON: "strong feminine physique, powerful lower body, defined core",
+    PerfilProporcion.EXUBERANT_ANIME: "hyper-muscular anime physique, exaggerated proportions, extreme vascularity",
+}
+
+# Tags de físico adicionales que se pueden combinar
+TAGS_FISICO = {
+    "vascular": "high vascularity, prominent veins",
+    "striated": "striated muscle fibers, grainy texture",
+    "carved": "deeply carved muscle definition, sharp separations",
+    "shredded": "shredded physique, paper-thin skin",
+    "hypertrophic": "hypertrophic muscle mass, extreme size",
+    "toned": "toned muscles, athletic definition",
+    "lean": "lean physique, visible muscle without bulk",
+    "iliac_furrows": "visible iliac furrows, adonis belt",
+    "serratus": "pronounced serratus anterior, ribbed obliques",
+    "obliques": "deeply cut obliques, twisted core definition",
+    "adonis_belt": "prominent adonis belt, v-taper",
+    "hourglass": "extreme hourglass waist, tiny waist muscular core",
+    "low_waist": "low waist pants, visible lower abdominals",
+    "back_muscles": "defined latissimus dorsi, muscular back",
+    "delts": "capped deltoids, round shoulder muscles",
+    "glutes": "defined gluteal muscles, athletic posterior",
+    "quads": "muscular quadriceps, teardrop definition",
+}
+
+
+def construir_descripcion_fisica(
+    nivel: Optional[NivelAbdominal] = None,
+    proporcion: Optional[PerfilProporcion] = None,
+    genero: Optional[GeneroFisico] = None,
+    tags: Optional[List[str]] = None,
+    packs: Optional[int] = None,
+    low_waist: bool = False,
+) -> str:
+    """Construye la descripción física muscular determinísticamente.
+    
+    Esta es la función que traduce los controles de la UI a terminología
+    que Midjourney V8.2 entiende y respeta.
+    """
+    partes = []
+    
+    # Nivel abdominal (A0-A8)
+    if nivel and nivel != NivelAbdominal.A0:
+        partes.append(TERMINOLOGIA_ABDOMINAL[nivel])
+    
+    # Packs específicos (override del nivel)
+    if packs and packs >= 4:
+        partes.append(f"{packs}-pack abs, deeply defined")
+    
+    # Perfil de proporción
+    if proporcion:
+        partes.append(TERMINOLOGIA_PROPORCION[proporcion])
+    
+    # Tags adicionales
+    if tags:
+        for tag in tags:
+            if tag in TAGS_FISICO:
+                partes.append(TAGS_FISICO[tag])
+    
+    # Low waist (pants bajos que exponen abdominales)
+    if low_waist:
+        partes.append("low-rise pants exposing lower abdominals, visible iliac furrows")
+    
+    # Ajuste por género
+    if genero == GeneroFisico.FEMENINO:
+        # Asegurar que la terminología sea femenina
+        partes = [p.replace("his ", "her ").replace("male ", "female ") for p in partes]
+    
+    return ", ".join(partes) if partes else ""
+
+
+def score_fisico(
+    nivel: Optional[NivelAbdominal] = None,
+    tags: Optional[List[str]] = None,
+    proporcion: Optional[PerfilProporcion] = None,
+) -> dict:
+    """Calcula scores de calidad del físico para display en UI.
+    Heredado de ABDOMEN FORGE scores."""
+    score_abs = 0
+    if nivel:
+        score_abs = int(nivel.value[1]) * 12  # A0=0, A8=96
+    
+    score_silueta = 0
+    if proporcion == PerfilProporcion.HEROIC:
+        score_silueta = 90
+    elif proporcion == PerfilProporcion.AMAZON:
+        score_silueta = 85
+    elif proporcion == PerfilProporcion.EXUBERANT_ANIME:
+        score_silueta = 95
+    elif proporcion == PerfilProporcion.ATHLETIC:
+        score_silueta = 75
+    
+    score_exuberance = score_abs + score_silueta
+    if tags:
+        score_exuberance += len(tags) * 5
+    
+    return {
+        "abs_architecture": min(score_abs, 100),
+        "silhouette_power": min(score_silueta, 100),
+        "exuberance": min(score_exuberance, 100),
+    }
+
+
+# ═══════════════════════════════════════════════════════════
 # 2. TABLA MAESTRA DE PERFILES ESTÉTICOS
 #    doc: sección "Mapeo de Categorías Estéticas y el Parámetro Stylize"
 # ═══════════════════════════════════════════════════════════
@@ -254,6 +406,14 @@ class SolicitudPrompt(BaseModel):
     p: Optional[str] = None
     sref: Optional[str] = None
     forzar_v8_2_en_anime: bool = False   # override consciente del fallback niji
+    
+    # ═══ JERARQUÍA FÍSICA (ABDOMEN FORGE v1.2+) ═══
+    nivel_abdominal: Optional[NivelAbdominal] = None
+    proporcion: Optional[PerfilProporcion] = None
+    genero: Optional[GeneroFisico] = None
+    tags_fisico: Optional[List[str]] = Field(default=None, description="Tags de TAGS_FISICO")
+    packs: Optional[int] = Field(default=None, ge=2, le=12, description="Número de packs visibles")
+    low_waist: bool = False
 
     @field_validator("texto_incrustado")
     @classmethod
@@ -302,9 +462,7 @@ class DescripcionVisual(BaseModel):
 class OverridesTexto(BaseModel):
     """Ediciones por escritura textual del usuario sobre lo detectado en la
     imagen (o sobre una SolicitudPrompt previa). Todo campo no-None pisa el
-    valor detectado/existente; el resto se conserva. Permite tanto 'cambia
-    la iluminación a atardecer' como 'regenera esto en estilo cyberpunk'
-    con una sola solicitud."""
+    valor detectado/existente; el resto se conserva."""
     sujeto: Optional[str] = None
     rasgos_fisicos: Optional[str] = None
     accion_estado: Optional[str] = None
@@ -318,6 +476,13 @@ class OverridesTexto(BaseModel):
     p: Optional[str] = None
     sref: Optional[str] = None
     forzar_v8_2_en_anime: Optional[bool] = None
+    # Jerarquía física overrides
+    nivel_abdominal: Optional[NivelAbdominal] = None
+    proporcion: Optional[PerfilProporcion] = None
+    genero: Optional[GeneroFisico] = None
+    tags_fisico: Optional[List[str]] = None
+    packs: Optional[int] = None
+    low_waist: Optional[bool] = None
 
 
 def fusionar_vision_y_overrides(
@@ -329,9 +494,28 @@ def fusionar_vision_y_overrides(
     aplicando overrides de texto del usuario campo a campo (override no-None
     gana siempre). Determinístico, sin llamadas a LLM."""
     ov = overrides or OverridesTexto()
+    
+    # Construir descripción física si hay parámetros de jerarquía
+    desc_fisica = construir_descripcion_fisica(
+        nivel=ov.nivel_abdominal,
+        proporcion=ov.proporcion,
+        genero=ov.genero,
+        tags=ov.tags_fisico,
+        packs=ov.packs,
+        low_waist=ov.low_waist if ov.low_waist is not None else False,
+    )
+    
+    # Si hay descripción física construida, combinar con rasgos existentes
+    rasgos_fisicos = ov.rasgos_fisicos or vision.rasgos_fisicos_detectados
+    if desc_fisica:
+        if rasgos_fisicos:
+            rasgos_fisicos = f"{rasgos_fisicos}, {desc_fisica}"
+        else:
+            rasgos_fisicos = desc_fisica
+    
     return SolicitudPrompt(
         sujeto=ov.sujeto or vision.sujeto_detectado,
-        rasgos_fisicos=ov.rasgos_fisicos or vision.rasgos_fisicos_detectados,
+        rasgos_fisicos=rasgos_fisicos,
         accion_estado=ov.accion_estado or vision.accion_estado_detectado,
         contexto_entorno=ov.contexto_entorno or vision.contexto_detectado,
         iluminacion_atmosfera=ov.iluminacion_atmosfera or vision.iluminacion_detectada,
@@ -349,6 +533,13 @@ def fusionar_vision_y_overrides(
         forzar_v8_2_en_anime=(
             ov.forzar_v8_2_en_anime if ov.forzar_v8_2_en_anime is not None else False
         ),
+        # Propagar jerarquía física
+        nivel_abdominal=ov.nivel_abdominal,
+        proporcion=ov.proporcion,
+        genero=ov.genero,
+        tags_fisico=ov.tags_fisico,
+        packs=ov.packs,
+        low_waist=ov.low_waist if ov.low_waist is not None else False,
     )
 
 
@@ -423,9 +614,27 @@ def construir_prompt(sol: SolicitudPrompt) -> ResultadoPrompt:
             "stylize 200-300 (calidad anime inferior)."
         )
 
+    # --- construir descripción física automáticamente si hay jerarquía ---
+    desc_fisica_auto = construir_descripcion_fisica(
+        nivel=sol.nivel_abdominal,
+        proporcion=sol.proporcion,
+        genero=sol.genero,
+        tags=sol.tags_fisico,
+        packs=sol.packs,
+        low_waist=sol.low_waist,
+    )
+    
+    # Combinar rasgos_fisicos con descripción física automática
+    rasgos_combinados = sol.rasgos_fisicos or ""
+    if desc_fisica_auto:
+        if rasgos_combinados:
+            rasgos_combinados = f"{rasgos_combinados}, {desc_fisica_auto}"
+        else:
+            rasgos_combinados = desc_fisica_auto
+
     # --- construir bloques en orden front-loading obligatorio ---
     bloques = [
-        f"{sol.sujeto}, {sol.rasgos_fisicos}" if sol.rasgos_fisicos else sol.sujeto,
+        f"{sol.sujeto}, {rasgos_combinados}" if rasgos_combinados else sol.sujeto,
         sol.accion_estado,
         sol.contexto_entorno,
         sol.iluminacion_atmosfera,

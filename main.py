@@ -116,7 +116,6 @@ def _call_gemini_vision(img_base64: str) -> str:
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=payload["generation_config"]["response_schema"],
-            thinking_level="LOW",
         )
     )
     return response.text
@@ -131,7 +130,6 @@ def _call_gemini_texto(idea: str) -> str:
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=payload["generation_config"]["response_schema"],
-            thinking_level="LOW",
         )
     )
     return response.text

@@ -105,7 +105,7 @@ def construir_payload_vision(imagen_base64: str, mime_type: str = "image/jpeg") 
         "generation_config": {
             "response_mime_type": "application/json",
             "response_schema": schema,
-            "thinking_level": "LOW",
+            
         },
     }
 
@@ -173,7 +173,7 @@ def construir_payload_texto(idea_usuario: str) -> dict:
         "generation_config": {
             "response_mime_type": "application/json",
             "response_schema": schema,
-            "thinking_level": "LOW",
+            
         },
     }
 
