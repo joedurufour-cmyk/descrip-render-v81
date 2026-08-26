@@ -1,3 +1,9 @@
+"""
+main.py — Backend DescripRender V8.2
+Arquitectura de 3 etapas con motor determinístico mj_engine.py.
+Mantiene compatibilidad con endpoint /generate legacy (APK existente).
+"""
+
 import os
 import json
 import base64
@@ -9,22 +15,32 @@ from dotenv import load_dotenv
 from PIL import Image
 import io
 
-# Nuevo SDK Google GenAI
 from google import genai
 from google.genai import types
 
-from models import TransformRequest, GenerationResponse
-from prompt_builder import SYSTEM_PROMPT, build_transformation_instruction
+# Nuevo motor determinístico
+from mj_engine import (
+    SolicitudPrompt, ResultadoPrompt, DescripcionVisual, OverridesTexto,
+    CategoriaEstetica, Resolucion, ModeloMJ,
+    construir_prompt, fusionar_vision_y_overrides, regenerar_en_estilos,
+)
+from gemini_orquestador import (
+    construir_payload_vision, procesar_respuesta_vision,
+    construir_payload_texto, procesar_respuesta_texto,
+    SYSTEM_INSTRUCTION, SYSTEM_INSTRUCTION_VISION,
+)
+
+# Legacy models para compatibilidad
+from models import TransformRequest, GenerationResponse, SourceAnalysis, GeneratedPrompt
 
 load_dotenv()
 
 app = FastAPI(
-    title="DescripRender V8.1",
-    description="Visual Preservation + Divergence Engine for Midjourney V8.1",
-    version="1.0.0"
+    title="DescripRender V8.2",
+    description="Motor determinístico de prompts para Midjourney V8.2 / Niji 7",
+    version="2.0.0"
 )
 
-# CORS para permitir llamadas desde el APK
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -33,7 +49,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Configurar Gemini API
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.7-flash")
 
@@ -44,145 +59,326 @@ if GEMINI_API_KEY:
     except Exception as e:
         print(f"ERROR: No se pudo configurar Gemini client: {e}")
 else:
-    print("WARNING: GEMINI_API_KEY no configurada. El servicio no funcionará.")
+    print("WARNING: GEMINI_API_KEY no configurada.")
 
+
+# ═══════════════════════════════════════════════════════════
+# HELPERS
+# ═══════════════════════════════════════════════════════════
+
+def mapear_transform_a_overrides(transform: TransformRequest) -> OverridesTexto:
+    """Mapea el viejo TransformRequest a OverridesTexto para compatibilidad."""
+    categoria_map = {
+        "photorealistic": CategoriaEstetica.FOTOREALISMO_RETRATO,
+        "cinematic": CategoriaEstetica.CINE,
+        "anime": CategoriaEstetica.ANIME_MANGA,
+        "oil_painting": CategoriaEstetica.PINTURA_CLASICA,
+        "fantasy": CategoriaEstetica.CONCEPTUAL_FANTASIA,
+        "editorial": CategoriaEstetica.EDITORIAL_MODA,
+        "cgi": CategoriaEstetica.MODELADO_3D_CGI,
+        "cyberpunk": CategoriaEstetica.CYBERPUNK_SCIFI,
+        "surreal": CategoriaEstetica.EXPERIMENTAL_SURREALISMO,
+        "vintage": CategoriaEstetica.VINTAGE_ANALOGICA,
+    }
+    categoria = categoria_map.get(transform.physique.value, CategoriaEstetica.CINE)
+
+    rasgos = []
+    if transform.packs:
+        rasgos.append(f"abdominal definition: {transform.packs}-pack")
+    if transform.low_waist:
+        rasgos.append("low waist, visible iliac furrows")
+    if transform.feminine is not None:
+        rasgos.append("feminine physique" if transform.feminine else "masculine physique")
+
+    return OverridesTexto(
+        categoria=categoria,
+        rasgos_fisicos=", ".join(rasgos) if rasgos else None,
+        iluminacion_atmosfera=transform.lighting_drama,
+        accion_estado=transform.pose_variation,
+    )
+
+
+def _img_to_base64(upload_file: UploadFile) -> str:
+    """Convierte UploadFile a base64 JPEG."""
+    image_bytes = upload_file.file.read()
+    pil_image = Image.open(io.BytesIO(image_bytes))
+    buffered = io.BytesIO()
+    pil_image.save(buffered, format="JPEG")
+    return base64.b64encode(buffered.getvalue()).decode()
+
+
+def _call_gemini_vision(img_base64: str) -> str:
+    """Etapa 0: Gemini describe imagen → JSON DescripcionVisual."""
+    payload = construir_payload_vision(img_base64, mime_type="image/jpeg")
+    response = gemini_client.models.generate_content(
+        model=GEMINI_MODEL,
+        contents=payload["contents"],
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=payload["generation_config"]["response_schema"],
+            thinking_level="LOW",
+        )
+    )
+    return response.text
+
+
+def _call_gemini_texto(idea: str) -> str:
+    """Etapa 1: Gemini decompone texto → JSON SolicitudPrompt."""
+    payload = construir_payload_texto(idea)
+    response = gemini_client.models.generate_content(
+        model=GEMINI_MODEL,
+        contents=payload["contents"],
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=payload["generation_config"]["response_schema"],
+            thinking_level="LOW",
+        )
+    )
+    return response.text
+
+
+def _resultado_to_legacy(resultado: ResultadoPrompt, transform: TransformRequest) -> GenerationResponse:
+    """Mapea ResultadoPrompt al formato legacy del APK."""
+    generated = GeneratedPrompt(
+        prompt=resultado.prompt_final,
+        style_preset=transform.physique.value,
+        aspect_ratio=resultado.parametros.ar,
+        stylize=resultado.parametros.stylize,
+        chaos=resultado.parametros.chaos,
+        raw=resultado.parametros.raw,
+        version=resultado.parametros.v.value,
+        parameters={
+            "ar": resultado.parametros.ar,
+            "stylize": resultado.parametros.stylize,
+            "chaos": resultado.parametros.chaos,
+            "weird": resultado.parametros.weird,
+            "raw": resultado.parametros.raw,
+            "v": resultado.parametros.v.value,
+            "warnings": resultado.warnings,
+        },
+        score={"abs_quality": 0, "style_match": 0, "overall": 0}
+    )
+    return GenerationResponse(
+        source_analysis=SourceAnalysis(
+            subject=resultado.prompt_final[:100],
+            physique_description="",
+            style_analysis="",
+            locked_attributes=[],
+            mutable_attributes=[]
+        ),
+        locked_attributes=[],
+        mutable_attributes=[],
+        transformation_applied={"physique": transform.physique.value},
+        prompts=[generated]
+    )
+
+
+# ═══════════════════════════════════════════════════════════
+# ENDPOINTS
+# ═══════════════════════════════════════════════════════════
 
 @app.get("/health")
 async def health_check():
-    """Endpoint de salud para monitoreo."""
     return {
         "status": "ok",
-        "version": "1.0.0",
+        "version": "2.0.0",
         "model": GEMINI_MODEL,
-        "gemini_configured": gemini_client is not None
+        "gemini_configured": gemini_client is not None,
+        "motor": "mj_engine_v2.0"
     }
 
 
 @app.post("/generate", response_model=GenerationResponse)
-async def generate_prompts(
-    image: UploadFile = File(..., description="Imagen fuente (jpg/png/webp)"),
+async def generate_legacy(
+    image: UploadFile = File(..., description="Imagen fuente"),
     transform_json: str = Form(..., description="JSON stringificado de TransformRequest")
 ):
     """
-    Analiza una imagen y genera 5 prompts de Midjourney V8.1
-    preservando la identidad semántica y aplicando transformación física.
+    Endpoint LEGACY — compatible con APK existente.
+    Internamente: Etapa 0 (visión) → overrides → Etapa 2 (motor determinístico).
     """
     if not gemini_client:
-        raise HTTPException(
-            status_code=503,
-            detail="Gemini API no configurada. Verifica GEMINI_API_KEY."
-        )
+        raise HTTPException(status_code=503, detail="Gemini API no configurada.")
 
-    # Validar request
+    # Validar request legacy
     try:
         transform = TransformRequest.model_validate_json(transform_json)
     except ValidationError as e:
         raise HTTPException(status_code=422, detail=str(e))
 
     # Validar imagen
-    allowed_types = {"image/jpeg", "image/jpg", "image/png", "image/webp"}
-    if image.content_type not in allowed_types:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Formato no soportado: {image.content_type}. Usa jpg, png o webp."
-        )
+    allowed = {"image/jpeg", "image/jpg", "image/png", "image/webp"}
+    if image.content_type not in allowed:
+        raise HTTPException(status_code=400, detail=f"Formato no soportado: {image.content_type}")
 
-    # Leer imagen
     try:
         image_bytes = await image.read()
-        if len(image_bytes) > 10 * 1024 * 1024:  # 10MB max
+        if len(image_bytes) > 10 * 1024 * 1024:
             raise HTTPException(status_code=413, detail="Imagen muy grande. Max 10MB.")
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Error leyendo imagen: {str(e)}")
 
-    # Procesar con Gemini
+    # === ETAPA 0: VISIÓN ===
     try:
-        # Construir el prompt completo
-        transformation_instruction = build_transformation_instruction({
-            "physique": transform.physique.value,
-            "packs": transform.packs,
-            "low_waist": transform.low_waist,
-            "feminine": transform.feminine,
-            "pose_variation": transform.pose_variation,
-            "lighting_drama": transform.lighting_drama
-        })
-
-        full_prompt = SYSTEM_PROMPT + "\n\n" + transformation_instruction
-
-        # Cargar imagen con PIL
-        pil_image = Image.open(io.BytesIO(image_bytes))
-
-        # Llamar a Gemini 3.7 Flash
-        response = gemini_client.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=[full_prompt, pil_image],
-            config=types.GenerateContentConfig(
-                temperature=0.7,
-                top_p=0.95,
-                top_k=40,
-                max_output_tokens=8192,
-                response_mime_type="application/json"
-            )
-        )
-
-        # Parsear respuesta JSON
-        try:
-            result = json.loads(response.text)
-        except json.JSONDecodeError:
-            # Si no viene como JSON puro, intentar extraer de markdown
-            text = response.text
-            if "```json" in text:
-                json_str = text.split("```json")[1].split("```")[0].strip()
-            elif "```" in text:
-                json_str = text.split("```")[1].split("```")[0].strip()
-            else:
-                # Buscar el primer { y último }
-                start = text.find("{")
-                end = text.rfind("}")
-                if start != -1 and end != -1:
-                    json_str = text[start:end+1]
-                else:
-                    raise ValueError("No se encontró JSON en la respuesta")
-            result = json.loads(json_str)
-
-        # Validar estructura mínima
-        if "prompts" not in result:
-            raise ValueError("La respuesta no contiene 'prompts'")
-
-        # Mapear a nuestros modelos Pydantic
-        from models import SourceAnalysis, GeneratedPrompt
-
-        source_analysis = SourceAnalysis(**result.get("source_analysis", {}))
-
-        prompts = []
-        for p in result["prompts"]:
-            prompts.append(GeneratedPrompt(**p))
-
-        return GenerationResponse(
-            source_analysis=source_analysis,
-            locked_attributes=result.get("locked_attributes", []),
-            mutable_attributes=result.get("mutable_attributes", []),
-            transformation_applied=result.get("transformation_applied", {}),
-            prompts=prompts
-        )
-
+        img_base64 = _img_to_base64(image)
+        vision_json = _call_gemini_vision(img_base64)
     except Exception as e:
-        import traceback
-        traceback.print_exc()
-        raise HTTPException(
-            status_code=500,
-            detail=f"Error en generación: {str(e)}"
-        )
+        raise HTTPException(status_code=500, detail=f"Error en visión: {str(e)}")
+
+    # === FUSIÓN + ETAPA 2 ===
+    try:
+        overrides = mapear_transform_a_overrides(transform)
+        resultado = procesar_respuesta_vision(vision_json, overrides=overrides)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error construyendo prompt: {str(e)}")
+
+    return _resultado_to_legacy(resultado, transform)
+
+
+@app.post("/v2/vision")
+async def vision_pure(
+    image: UploadFile = File(..., description="Imagen a analizar")
+):
+    """Etapa 0 pura: devuelve DescripcionVisual JSON. No genera prompts."""
+    if not gemini_client:
+        raise HTTPException(status_code=503, detail="Gemini API no configurada.")
+
+    try:
+        img_base64 = _img_to_base64(image)
+        vision_json = _call_gemini_vision(img_base64)
+        return json.loads(vision_json)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/v2/generate")
+async def generate_v2(
+    image: UploadFile = File(None, description="Imagen opcional"),
+    vision_json: str = Form(None, description="DescripcionVisual previa"),
+    idea_texto: str = Form(None, description="Idea libre (si no hay imagen)"),
+    overrides_json: str = Form(None, description="OverridesTexto opcional"),
+    categoria: str = Form("cine_fotografia_cinematografica"),
+    ar: str = Form("1:1"),
+    modo: str = Form("sd"),
+    n_estilos: int = Form(1),
+):
+    """
+    Endpoint V2 — arquitectura completa de 3 etapas.
+    Soporta: imagen+overrides, solo texto, vision previa, multi-estilo.
+    """
+    if not gemini_client:
+        raise HTTPException(status_code=503, detail="Gemini API no configurada.")
+
+    modo_enum = Resolucion(modo)
+    overrides = None
+    if overrides_json:
+        overrides = OverridesTexto.model_validate_json(overrides_json)
+
+    # --- Flujo con imagen ---
+    if image:
+        img_base64 = _img_to_base64(image)
+        vision_data = _call_gemini_vision(img_base64)
+
+        if n_estilos > 1:
+            import random
+            vision = DescripcionVisual.model_validate_json(vision_data)
+            cats = random.sample(list(CategoriaEstetica), min(n_estilos, len(CategoriaEstetica)))
+            resultados = regenerar_en_estilos(vision, cats, overrides, modo=modo_enum)
+            return {
+                "modo": "multi-estilo",
+                "resultados": {
+                    k.value: {
+                        "prompt": v.prompt_final,
+                        "parametros": v.parametros.model_dump(),
+                        "warnings": v.warnings,
+                    }
+                    for k, v in resultados.items()
+                }
+            }
+        else:
+            resultado = procesar_respuesta_vision(vision_data, overrides, modo=modo_enum)
+            return {
+                "modo": "single",
+                "prompt": resultado.prompt_final,
+                "parametros": resultado.parametros.model_dump(),
+                "warnings": resultado.warnings,
+                "perfil": resultado.perfil_aplicado.value,
+                "modelo": resultado.modelo_efectivo.value,
+            }
+
+    # --- Flujo solo texto ---
+    elif idea_texto:
+        texto_data = _call_gemini_texto(idea_texto)
+        resultado = procesar_respuesta_texto(texto_data, overrides, modo=modo_enum)
+        return {
+            "modo": "texto",
+            "prompt": resultado.prompt_final,
+            "parametros": resultado.parametros.model_dump(),
+            "warnings": resultado.warnings,
+            "perfil": resultado.perfil_aplicado.value,
+            "modelo": resultado.modelo_efectivo.value,
+        }
+
+    # --- Flujo con vision previa ---
+    elif vision_json:
+        if n_estilos > 1:
+            vision = DescripcionVisual.model_validate_json(vision_json)
+            import random
+            cats = random.sample(list(CategoriaEstetica), min(n_estilos, len(CategoriaEstetica)))
+            resultados = regenerar_en_estilos(vision, cats, overrides, modo=modo_enum)
+            return {
+                "modo": "multi-estilo",
+                "resultados": {
+                    k.value: {
+                        "prompt": v.prompt_final,
+                        "parametros": v.parametros.model_dump(),
+                        "warnings": v.warnings,
+                    }
+                    for k, v in resultados.items()
+                }
+            }
+        else:
+            resultado = procesar_respuesta_vision(vision_json, overrides, modo=modo_enum)
+            return {
+                "modo": "vision-previa",
+                "prompt": resultado.prompt_final,
+                "parametros": resultado.parametros.model_dump(),
+                "warnings": resultado.warnings,
+            }
+
+    else:
+        raise HTTPException(status_code=400, detail="Proporciona image, idea_texto o vision_json.")
+
+
+@app.get("/v2/perfiles")
+async def list_profiles():
+    """Devuelve tabla de perfiles estéticos."""
+    from mj_engine import PERFILES
+    return {
+        k.value: {
+            "stylize_range": [v.stylize_min, v.stylize_max],
+            "raw": v.raw_obligatorio,
+            "chaos": v.chaos_sugerido,
+            "weird": v.weird_sugerido,
+            "modelo_override": v.modelo_override.value if v.modelo_override else None,
+            "nota": v.nota_tecnica,
+        }
+        for k, v in PERFILES.items()
+    }
 
 
 @app.get("/")
 async def root():
     return {
-        "service": "DescripRender V8.1",
-        "version": "1.0.0",
+        "service": "DescripRender V8.2",
+        "version": "2.0.0",
+        "motor": "mj_engine_v2.0",
         "endpoints": {
             "health": "/health",
-            "generate": "POST /generate (multipart/form-data)"
+            "generate": "POST /generate (legacy, compatible APK)",
+            "vision": "POST /v2/vision",
+            "generate_v2": "POST /v2/generate",
+            "perfiles": "GET /v2/perfiles",
         }
     }
 
