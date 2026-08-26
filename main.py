@@ -273,7 +273,7 @@ async def generate_v2(
         overrides = OverridesTexto.model_validate_json(overrides_json)
 
     # --- Flujo con imagen ---
-    if image:
+    if image and image.filename:
         img_base64 = _img_to_base64(image)
         vision_data = _call_gemini_vision(img_base64)
 
