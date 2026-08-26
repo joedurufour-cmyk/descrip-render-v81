@@ -196,12 +196,49 @@ def _resultado_to_legacy(resultado: ResultadoPrompt, transform: TransformRequest
 
 @app.get("/health")
 async def health_check():
+    import os
     return {
         "status": "ok",
         "version": "2.0.0",
         "model": GEMINI_MODEL,
         "gemini_configured": gemini_client is not None,
-        "motor": "mj_engine_v2.0"
+        "motor": "mj_engine_v2.0",
+        "build_date": os.getenv("BUILD_DATE", "unknown"),
+    }
+
+
+@app.get("/debug")
+async def debug_info():
+    """Endpoint de debug — muestra exactamente qué código está corriendo."""
+    import os, subprocess, sys
+    
+    # Intentar obtener commit git
+    try:
+        commit = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd="/app",
+            text=True
+        ).strip()
+    except:
+        commit = "unknown"
+    
+    # Listar archivos Python con tamaños
+    files = {}
+    try:
+        for f in os.listdir("/app"):
+            if f.endswith(".py"):
+                files[f] = os.path.getsize(f"/app/{f}")
+    except:
+        pass
+    
+    return {
+        "commit": commit,
+        "python_version": sys.version,
+        "build_date": os.getenv("BUILD_DATE", "unknown"),
+        "gemini_model": GEMINI_MODEL,
+        "gemini_configured": gemini_client is not None,
+        "files": files,
+        "has_truncamiento": "_truncar_a_max_palabras" in dir(),
     }
 
 
