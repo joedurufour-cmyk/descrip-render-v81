@@ -25,5 +25,5 @@ RUN find . -name "*.pyc" -delete 2>/dev/null || true
 # Puerto
 EXPOSE 8000
 
-# Comando de inicio con reload deshabilitado para producción
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "false"]
+# Comando de inicio
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
