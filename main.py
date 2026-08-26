@@ -114,30 +114,44 @@ def _img_to_base64(upload_file: UploadFile) -> str:
 
 def _call_gemini_vision(img_base64: str) -> str:
     """Etapa 0: Gemini describe imagen → JSON DescripcionVisual."""
-    payload = construir_payload_vision(img_base64, mime_type="image/jpeg")
-    response = gemini_client.models.generate_content(
-        model=GEMINI_MODEL,
-        contents=payload["contents"],
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=payload["generation_config"]["response_schema"],
+    import traceback
+    try:
+        payload = construir_payload_vision(img_base64, mime_type="image/jpeg")
+        logger.info(f"Calling Gemini vision with model: {GEMINI_MODEL}")
+        response = gemini_client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=payload["contents"],
+            config={
+                "response_mime_type": "application/json",
+                "response_schema": payload["generation_config"]["response_schema"],
+            }
         )
-    )
-    return response.text
+        return response.text
+    except Exception as e:
+        logger.error(f"Gemini vision error: {e}")
+        logger.error(traceback.format_exc())
+        raise
 
 
 def _call_gemini_texto(idea: str) -> str:
     """Etapa 1: Gemini decompone texto → JSON SolicitudPrompt."""
-    payload = construir_payload_texto(idea)
-    response = gemini_client.models.generate_content(
-        model=GEMINI_MODEL,
-        contents=payload["contents"],
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=payload["generation_config"]["response_schema"],
+    import traceback
+    try:
+        payload = construir_payload_texto(idea)
+        logger.info(f"Calling Gemini text with model: {GEMINI_MODEL}")
+        response = gemini_client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=payload["contents"],
+            config={
+                "response_mime_type": "application/json",
+                "response_schema": payload["generation_config"]["response_schema"],
+            }
         )
-    )
-    return response.text
+        return response.text
+    except Exception as e:
+        logger.error(f"Gemini text error: {e}")
+        logger.error(traceback.format_exc())
+        raise
 
 
 def _resultado_to_legacy(resultado: ResultadoPrompt, transform: TransformRequest) -> GenerationResponse:
