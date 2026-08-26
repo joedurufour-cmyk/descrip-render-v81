@@ -7,6 +7,7 @@ Mantiene compatibilidad con endpoint /generate legacy (APK existente).
 import os
 import json
 import base64
+import logging
 from typing import Optional
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -34,6 +35,10 @@ from gemini_orquestador import (
 from models import TransformRequest, GenerationResponse, SourceAnalysis, GeneratedPrompt
 
 load_dotenv()
+
+# Logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="DescripRender V8.2",
@@ -264,88 +269,111 @@ async def generate_v2(
     Endpoint V2 — arquitectura completa de 3 etapas.
     Soporta: imagen+overrides, solo texto, vision previa, multi-estilo.
     """
-    if not gemini_client:
-        raise HTTPException(status_code=503, detail="Gemini API no configurada.")
+    try:
+        logger.info(f"generate_v2 called: image={image.filename if image else None}, idea_texto={bool(idea_texto)}, vision_json={bool(vision_json)}")
+        
+        if not gemini_client:
+            raise HTTPException(status_code=503, detail="Gemini API no configurada.")
 
-    modo_enum = Resolucion(modo)
-    overrides = None
-    if overrides_json:
-        overrides = OverridesTexto.model_validate_json(overrides_json)
+        modo_enum = Resolucion(modo)
+        overrides = None
+        if overrides_json:
+            try:
+                overrides = OverridesTexto.model_validate_json(overrides_json)
+            except ValidationError as e:
+                logger.error(f"Overrides validation error: {e}")
+                raise HTTPException(status_code=422, detail=f"Overrides inválidos: {str(e)}")
 
-    # --- Flujo con imagen ---
-    if image and image.filename:
-        img_base64 = _img_to_base64(image)
-        vision_data = _call_gemini_vision(img_base64)
+        # --- Flujo con imagen ---
+        if image and image.filename:
+            logger.info("Processing image flow")
+            try:
+                img_base64 = _img_to_base64(image)
+                vision_data = _call_gemini_vision(img_base64)
+            except Exception as e:
+                logger.error(f"Vision error: {e}")
+                raise HTTPException(status_code=500, detail=f"Error en visión: {str(e)}")
 
-        if n_estilos > 1:
-            import random
-            vision = DescripcionVisual.model_validate_json(vision_data)
-            cats = random.sample(list(CategoriaEstetica), min(n_estilos, len(CategoriaEstetica)))
-            resultados = regenerar_en_estilos(vision, cats, overrides, modo=modo_enum)
-            return {
-                "modo": "multi-estilo",
-                "resultados": {
-                    k.value: {
-                        "prompt": v.prompt_final,
-                        "parametros": v.parametros.model_dump(),
-                        "warnings": v.warnings,
+            if n_estilos > 1:
+                import random
+                vision = DescripcionVisual.model_validate_json(vision_data)
+                cats = random.sample(list(CategoriaEstetica), min(n_estilos, len(CategoriaEstetica)))
+                resultados = regenerar_en_estilos(vision, cats, overrides, modo=modo_enum)
+                return {
+                    "modo": "multi-estilo",
+                    "resultados": {
+                        k.value: {
+                            "prompt": v.prompt_final,
+                            "parametros": v.parametros.model_dump(),
+                            "warnings": v.warnings,
+                        }
+                        for k, v in resultados.items()
                     }
-                    for k, v in resultados.items()
                 }
-            }
-        else:
-            resultado = procesar_respuesta_vision(vision_data, overrides, modo=modo_enum)
-            return {
-                "modo": "single",
-                "prompt": resultado.prompt_final,
-                "parametros": resultado.parametros.model_dump(),
-                "warnings": resultado.warnings,
-                "perfil": resultado.perfil_aplicado.value,
-                "modelo": resultado.modelo_efectivo.value,
-            }
+            else:
+                resultado = procesar_respuesta_vision(vision_data, overrides, modo=modo_enum)
+                return {
+                    "modo": "single",
+                    "prompt": resultado.prompt_final,
+                    "parametros": resultado.parametros.model_dump(),
+                    "warnings": resultado.warnings,
+                    "perfil": resultado.perfil_aplicado.value,
+                    "modelo": resultado.modelo_efectivo.value,
+                }
 
-    # --- Flujo solo texto ---
-    elif idea_texto:
-        texto_data = _call_gemini_texto(idea_texto)
-        resultado = procesar_respuesta_texto(texto_data, overrides, modo=modo_enum)
-        return {
-            "modo": "texto",
-            "prompt": resultado.prompt_final,
-            "parametros": resultado.parametros.model_dump(),
-            "warnings": resultado.warnings,
-            "perfil": resultado.perfil_aplicado.value,
-            "modelo": resultado.modelo_efectivo.value,
-        }
+        # --- Flujo solo texto ---
+        elif idea_texto:
+            logger.info(f"Processing text flow: {idea_texto[:50]}...")
+            try:
+                texto_data = _call_gemini_texto(idea_texto)
+                resultado = procesar_respuesta_texto(texto_data, overrides, modo=modo_enum)
+                return {
+                    "modo": "texto",
+                    "prompt": resultado.prompt_final,
+                    "parametros": resultado.parametros.model_dump(),
+                    "warnings": resultado.warnings,
+                    "perfil": resultado.perfil_aplicado.value,
+                    "modelo": resultado.modelo_efectivo.value,
+                }
+            except Exception as e:
+                logger.error(f"Text processing error: {e}")
+                raise HTTPException(status_code=500, detail=f"Error procesando texto: {str(e)}")
 
-    # --- Flujo con vision previa ---
-    elif vision_json:
-        if n_estilos > 1:
-            vision = DescripcionVisual.model_validate_json(vision_json)
-            import random
-            cats = random.sample(list(CategoriaEstetica), min(n_estilos, len(CategoriaEstetica)))
-            resultados = regenerar_en_estilos(vision, cats, overrides, modo=modo_enum)
-            return {
-                "modo": "multi-estilo",
-                "resultados": {
-                    k.value: {
-                        "prompt": v.prompt_final,
-                        "parametros": v.parametros.model_dump(),
-                        "warnings": v.warnings,
+        # --- Flujo con vision previa ---
+        elif vision_json:
+            logger.info("Processing vision_json flow")
+            if n_estilos > 1:
+                vision = DescripcionVisual.model_validate_json(vision_json)
+                import random
+                cats = random.sample(list(CategoriaEstetica), min(n_estilos, len(CategoriaEstetica)))
+                resultados = regenerar_en_estilos(vision, cats, overrides, modo=modo_enum)
+                return {
+                    "modo": "multi-estilo",
+                    "resultados": {
+                        k.value: {
+                            "prompt": v.prompt_final,
+                            "parametros": v.parametros.model_dump(),
+                            "warnings": v.warnings,
+                        }
+                        for k, v in resultados.items()
                     }
-                    for k, v in resultados.items()
                 }
-            }
-        else:
-            resultado = procesar_respuesta_vision(vision_json, overrides, modo=modo_enum)
-            return {
-                "modo": "vision-previa",
-                "prompt": resultado.prompt_final,
-                "parametros": resultado.parametros.model_dump(),
-                "warnings": resultado.warnings,
-            }
+            else:
+                resultado = procesar_respuesta_vision(vision_json, overrides, modo=modo_enum)
+                return {
+                    "modo": "vision-previa",
+                    "prompt": resultado.prompt_final,
+                    "parametros": resultado.parametros.model_dump(),
+                    "warnings": resultado.warnings,
+                }
 
-    else:
-        raise HTTPException(status_code=400, detail="Proporciona image, idea_texto o vision_json.")
+        else:
+            raise HTTPException(status_code=400, detail="Proporciona image, idea_texto o vision_json.")
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("Unhandled error in generate_v2")
+        raise HTTPException(status_code=500, detail=f"Error interno: {str(e)}")
 
 
 @app.get("/v2/perfiles")
