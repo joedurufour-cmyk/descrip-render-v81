@@ -2,6 +2,9 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
+# Invalidar caché de build (cambiar fecha para forzar rebuild)
+ENV BUILD_DATE=2026-08-27-0450
+
 # Instalar dependencias del sistema
 RUN apt-get update && apt-get install -y \
     gcc \
