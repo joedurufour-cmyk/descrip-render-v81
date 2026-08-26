@@ -1,61 +1,53 @@
-# DESCRIPENGINE V8.1 — Deploy en Render.com
+# DESCRIPENGINE V8.2 — Deploy en Render.com
 
-## 1. Subir a GitHub (o subir directo a Render)
+## 1. GitHub (ya configurado)
 
-Opción A — Git:
-```bash
-cd descrip-render-v8.1
-git init
-git add .
-git commit -m "v1.0"
-# Crear repo en GitHub y push
-```
+Repo: `https://github.com/joedurufour-cmyk/descrip-render-v81`
 
-Opción B — Subir ZIP a Render (manual)
+Auto-deploy: Cada push a `main` activa deploy en Render.
 
-## 2. Crear servicio en Render.com
+## 2. Variables de Entorno (requeridas)
 
-1. Ve a https://dashboard.render.com
-2. New → Web Service
-3. Conecta tu repo de GitHub o sube el ZIP
-4. Configura:
-   - **Runtime:** Python 3
-   - **Build Command:** `pip install -r requirements.txt`
-   - **Start Command:** `uvicorn main:app --host 0.0.0.0 --port $PORT`
-
-## 3. Variables de Entorno
-
-En el dashboard de Render, agrega:
+En el dashboard de Render → tu servicio → Environment:
 
 | Variable | Valor |
 |----------|-------|
-| `GEMINI_API_KEY` | Tu API key de Google Gemini |
-| `GEMINI_MODEL` | `gemini-2.0-flash-exp` |
+| `GEMINI_API_KEY` | (configurar en Render dashboard) |
+| `GEMINI_MODEL` | `gemini-3.7-flash` |
 
-Obtén tu API key en: https://aistudio.google.com/app/apikey
+## 3. Configuración del Servicio
 
-## 4. URL del Backend
+- **Runtime:** Python 3
+- **Build Command:** `pip install -r requirements.txt`
+- **Start Command:** `uvicorn main:app --host 0.0.0.0 --port $PORT`
 
-Una vez deployado, Render te dará una URL como:
-```
-https://descrip-render-v81.onrender.com
-```
+## 4. Endpoints disponibles
 
-## 5. Probar
+| Endpoint | Método | Descripción |
+|----------|--------|-------------|
+| `/health` | GET | Estado del servicio |
+| `/generate` | POST | Legacy (compatible APK V8.1) |
+| `/v2/vision` | POST | Análisis de imagen puro |
+| `/v2/generate` | POST | Generación V2 completa |
+| `/v2/perfiles` | GET | Tabla de perfiles estéticos |
+
+## 5. Probar deploy
 
 ```bash
 curl https://TU-URL.onrender.com/health
 ```
 
-Debe responder:
+Respuesta esperada:
 ```json
-{"status": "ok", "version": "1.0.0", "model": "gemini-2.0-flash-exp"}
+{"status": "ok", "version": "2.0.0", "motor": "mj_engine_v2.0"}
 ```
 
-## 6. Configurar APK
+## 6. APK Frontend V8.2
 
-En la app, ve a la pestaña **Config** e ingresa la URL del backend.
+El APK se compila desde `/root/.openclaw/workspace/descrip-engine-apk/`
+
+Package ID: `app.descrip.engine.v82`
 
 ---
 
-**Nota:** El plan gratuito de Render "duerme" después de 15 min de inactividad. Para uso constante, usa el plan Standard ($7/mes).
+**Nota:** Plan gratuito de Render "duerme" después de 15 min inactivo. Para uso constante: plan Standard ($7/mes).
