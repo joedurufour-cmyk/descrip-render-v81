@@ -275,7 +275,12 @@ async def generate_v2(
         if not gemini_client:
             raise HTTPException(status_code=503, detail="Gemini API no configurada.")
 
-        modo_enum = Resolucion(modo)
+        # Validar modo con fallback a SD
+        try:
+            modo_enum = Resolucion(modo) if modo else Resolucion.SD
+        except (ValueError, TypeError):
+            logger.warning(f"Modo inválido '{modo}', usando SD por defecto")
+            modo_enum = Resolucion.SD
         overrides = None
         if overrides_json:
             try:
