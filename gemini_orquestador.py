@@ -86,10 +86,27 @@ Reglas de descripción obligatorias:
 Responde ÚNICAMENTE con el JSON del schema. Sin explicaciones, sin markdown, sin comentarios."""
 
 
+def _limpiar_schema_gemini(schema: dict) -> dict:
+    """Elimina valores por defecto del schema — Gemini API no los soporta en
+    response_schema (arroja: 'Default value is not supported')."""
+    import copy
+    cleaned = copy.deepcopy(schema)
+    def _recurse(node):
+        if isinstance(node, dict):
+            node.pop("default", None)
+            for v in node.values():
+                _recurse(v)
+        elif isinstance(node, list):
+            for item in node:
+                _recurse(item)
+    _recurse(cleaned)
+    return cleaned
+
+
 def construir_payload_vision(imagen_base64: str, mime_type: str = "image/jpeg") -> dict:
     """Etapa 0: request body multimodal (imagen + instrucción) con structured
     output atado a DescripcionVisual."""
-    schema = DescripcionVisual.model_json_schema()
+    schema = _limpiar_schema_gemini(DescripcionVisual.model_json_schema())
     return {
         "model": MODEL_ID,
         "system_instruction": {"parts": [{"text": SYSTEM_INSTRUCTION_VISION}]},
@@ -160,7 +177,7 @@ Responde ÚNICAMENTE con el JSON del schema. Sin explicaciones, sin markdown, si
 
 def construir_payload_texto(idea_usuario: str) -> dict:
     """Etapa 1: request body de texto con structured output atado a SolicitudPrompt."""
-    schema = SolicitudPrompt.model_json_schema()
+    schema = _limpiar_schema_gemini(SolicitudPrompt.model_json_schema())
     return {
         "model": MODEL_ID,
         "system_instruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
