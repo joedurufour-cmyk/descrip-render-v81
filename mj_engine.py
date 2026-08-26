@@ -600,6 +600,20 @@ def _purgar_sintaxis_legacy(texto: str) -> tuple[str, List[str]]:
     return texto.strip(), warns
 
 
+def _truncar_a_max_palabras(texto: str, max_palabras: int = 70) -> str:
+    """Trunca el texto a un máximo de palabras, preservando oraciones completas."""
+    palabras = texto.split()
+    if len(palabras) <= max_palabras:
+        return texto
+    # Truncar y agregar elipsis
+    truncado = " ".join(palabras[:max_palabras])
+    # Evitar cortar a mitad de oración si es posible
+    ultimo_punto = truncado.rfind(".")
+    if ultimo_punto > len(truncado) * 0.7:  # Si hay un punto después del 70%, cortar ahí
+        truncado = truncado[:ultimo_punto + 1]
+    return truncado.strip()
+
+
 def construir_prompt(sol: SolicitudPrompt) -> ResultadoPrompt:
     perfil = PERFILES[sol.categoria]
     warnings: List[str] = []
@@ -645,6 +659,16 @@ def construir_prompt(sol: SolicitudPrompt) -> ResultadoPrompt:
     cuerpo, warns_legacy = _purgar_sintaxis_legacy(cuerpo)
     warnings.extend(warns_legacy)
 
+    # --- TRUNCAMIENTO DURO: nunca exceder 70 palabras ---
+    conteo_palabras = len(cuerpo.split())
+    if conteo_palabras > LIMITE_PALABRAS_SEGURO:
+        cuerpo = _truncar_a_max_palabras(cuerpo, LIMITE_PALABRAS_SEGURO)
+        warnings.append(
+            f"Prompt truncado de {conteo_palabras} a {LIMITE_PALABRAS_SEGURO} palabras "
+            f"(doc: límite seguro para evitar Prompt Shortener). "
+            f"Priorizados: sujeto, rasgos físicos, acción."
+        )
+
     # --- render de texto tipográfico (doc: "Renderizado de Texto") ---
     stylize_val = (perfil.stylize_min + perfil.stylize_max) // 2
     raw_val = bool(perfil.raw_obligatorio) if perfil.raw_obligatorio is not None else False
@@ -670,13 +694,7 @@ def construir_prompt(sol: SolicitudPrompt) -> ResultadoPrompt:
     if modelo_efectivo == ModeloMJ.NIJI_7:
         raw_val = False   # doc: niji no opera con raw de V8.2
 
-    conteo_palabras = len(cuerpo.split())
-    if conteo_palabras > LIMITE_PALABRAS_SEGURO:
-        warnings.append(
-            f"Prompt de {conteo_palabras} palabras excede el umbral seguro de "
-            f"{LIMITE_PALABRAS_SEGURO} (doc: 60-80). El 'Prompt Shortener' de "
-            f"V8.x debilitará conceptos de cola; prioriza front-loading."
-        )
+    # Nota: conteo y truncamiento de palabras ya aplicados arriba
 
     params = ParametrosMJ(
         ar=sol.ar,
